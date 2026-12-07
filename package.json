@@ -1,0 +1,16 @@
+{
+  "name": "attachment-download-stats",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && node esbuild.config.mjs",
+    "build:local": "npm run build && npm run copy-to-local",
+    "copy-to-local": "node scripts/copy-to-local.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.37",
+    "esbuild": "0.17.3",
+    "obsidian": "1.13.1",
+    "typescript": "5.9.3"
+  }
+}
