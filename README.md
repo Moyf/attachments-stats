@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/Moyf/attachments-stats?label=Release)](https://github.com/Moyf/attachments-stats/releases/latest)
 [![GitHub Downloads](https://img.shields.io/github/downloads/Moyf/attachments-stats/total?label=GitHub%20Downloads)](https://github.com/Moyf/attachments-stats/releases)
 [![Issues](https://img.shields.io/github/issues/Moyf/attachments-stats?label=Issues)](https://github.com/Moyf/attachments-stats/issues)
-[![Stars](https://img.shields.io/github/stars/Moyf/attachments-stats?logo=github&label=Stars)](https://github.com/Moyf/attachments-stats/stargazers)
+[![Stars](https://img.shields.io/github/stars/Moyf/attachments-stats?logo=github&label=Stars)](https://github.com/Moyf/attachments-stats)
 [![MIT License](https://img.shields.io/github/license/Moyf/attachments-stats)](LICENSE)
 
 English | [中文文档](README-zh.md)

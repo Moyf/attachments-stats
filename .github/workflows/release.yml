@@ -4,6 +4,15 @@ on:
   push:
     tags:
       - '*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing release tag
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
 
 permissions:
   contents: write
@@ -13,8 +22,12 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -27,7 +40,7 @@ jobs:
           const pkg = require('./package.json');
           const lock = require('./package-lock.json');
           const versions = require('./versions.json');
-          const tag = process.env.GITHUB_REF_NAME;
+          const tag = process.env.RELEASE_TAG;
           if (!/^\d+\.\d+\.\d+$/.test(tag) ||
               [manifest.version, pkg.version, lock.version, lock.packages[''].version].some(version => version !== tag) ||
               versions[tag] !== manifest.minAppVersion) {
@@ -46,9 +59,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" --no-tags
-          test "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag
-          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          git fetch origin "+refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" --no-tags
+          test "$(git cat-file -t "refs/tags/$RELEASE_TAG")" = tag
+          git tag -l --format='%(contents)' "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
           test -s "$RUNNER_TEMP/release-notes.md"
-          gh release create "$GITHUB_REF_NAME" dist/main.js dist/manifest.json dist/styles.css \
-            --title "$GITHUB_REF_NAME" --verify-tag --notes-file "$RUNNER_TEMP/release-notes.md"
+          gh release create "$RELEASE_TAG" dist/main.js dist/manifest.json dist/styles.css \
+            --title "$RELEASE_TAG" --verify-tag --notes-file "$RUNNER_TEMP/release-notes.md"
