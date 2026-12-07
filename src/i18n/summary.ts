@@ -13,15 +13,25 @@ export function createSummaryFormatter(language: string): SummaryFormatter {
   const countFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   const sizeFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 
-  return (selected, total, bytes) => {
-    let detail = messages.unknownSize;
-    if (bytes !== undefined) {
-      const size = bytes < MEBIBYTE
-        ? `${sizeFormat.format(bytes / KIBIBYTE)} Kb`
-        : `${sizeFormat.format(bytes / MEBIBYTE)} Mb`;
-      detail = messages.totalSize(size);
-    }
-    return messages.selection(countFormat.format(selected), countFormat.format(total), total === 1, detail);
+  return (selected, total, bytes, unknown, estimated) => {
+    const [prefix, suffix] = messages.selection(countFormat.format(selected), countFormat.format(total), total === 1);
+    const known = selected - unknown;
+    if (known === 0 && unknown > 0) return { prefix: prefix + messages.unknownSize, suffix };
+
+    const size = bytes < MEBIBYTE
+      ? `${sizeFormat.format(bytes / KIBIBYTE)} Kb`
+      : `${sizeFormat.format(bytes / MEBIBYTE)} Mb`;
+    const displayedSize = estimated ? `≈${size}` : size;
+    if (unknown === 0) return { prefix: prefix + messages.totalSizePrefix + displayedSize, suffix };
+
+    return {
+      prefix: prefix + messages.totalSizePrefix,
+      suffix,
+      subtotal: {
+        size: `${displayedSize}+`,
+        hint: messages.subtotalHint(countFormat.format(known), countFormat.format(unknown), estimated),
+      },
+    };
   };
 }
 

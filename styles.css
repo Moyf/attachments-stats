@@ -10,3 +10,27 @@
   font-size: var(--font-ui-small);
   text-align: start;
 }
+
+.attachment-download-stats-subtotal {
+  position: relative;
+}
+
+.attachment-download-stats-hint {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  inset-block-end: 100%;
+  inset-inline-start: 0;
+  padding: var(--size-4-1) var(--size-4-2);
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-message);
+  color: var(--text-normal);
+  box-shadow: var(--shadow-s);
+  inline-size: max-content;
+  max-inline-size: min(20rem, 50vw);
+}
+
+.attachment-download-stats-subtotal:hover .attachment-download-stats-hint,
+.attachment-download-stats-subtotal:focus-within .attachment-download-stats-hint {
+  display: block;
+}

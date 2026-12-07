@@ -1,7 +1,8 @@
 import { getLanguage, Plugin } from "obsidian";
 import { createSummaryFormatter } from "./i18n/summary";
 import type { SummaryFormatter } from "./i18n/types";
-import { cachedImageSize, headImageSize, inlineImageSize } from "./image-size";
+import { headImageSize, inlineImageSize, MAX_CONCURRENT_HEADS } from "./image-size";
+import type { HeadResult } from "./image-size";
 
 const GALLERY = ".modal > .modal-content > .attachments-gallery";
 const ROW = ":scope > .download-attachment-item";
@@ -9,7 +10,14 @@ const FOOTER = ":scope > .modal-button-container";
 const FOOTER_CLASS = "attachment-download-stats-footer";
 const HEAD_DELAY_MS = 300;
 const MAX_HEAD_REQUESTS = 32;
-const MAX_CONCURRENT_HEADS = 4;
+let nextHintId = 0;
+
+interface ProbeDiagnostics {
+  rows: number;
+  known: number;
+  estimated: number;
+  outcomes: Record<string, number>;
+}
 
 export default class AttachmentsStats extends Plugin {
   private readonly formatSummary = createSummaryFormatter(getLanguage());
@@ -25,6 +33,12 @@ export default class AttachmentsStats extends Plugin {
 
   onunload(): void {
     for (const doc of this.documents.keys()) this.unwatch(doc);
+  }
+
+  /** Local developer diagnostics for open dialogs; never includes request URLs or headers. */
+  getProbeDiagnostics(): ProbeDiagnostics[] {
+    return [...this.documents.values()].flatMap(({ summaries }) =>
+      [...summaries.values()].map((summary) => summary.getProbeDiagnostics()));
   }
 
   private watch(doc: Document): void {
@@ -76,11 +90,16 @@ function touchesModal(record: MutationRecord): boolean {
 
 class ModalSummary {
   private readonly status: HTMLElement;
+  private readonly prefix: Text;
+  private readonly suffix: Text;
+  private readonly subtotal: HTMLElement;
+  private readonly subtotalSize: HTMLElement;
+  private readonly subtotalHint: HTMLElement;
   private readonly ownerWindow: Window;
   private readonly abort = new AbortController();
   private readonly observer: MutationObserver;
-  private readonly sizes = new Map<string, number>();
-  private readonly attempted = new Set<string>();
+  private readonly inlineSizes = new Map<string, number>();
+  private readonly probes = new Map<string, HeadResult | { kind: "pending" }>();
   private pending = 0;
   private probeDelay: number | undefined;
   private allowProbes = false;
@@ -97,7 +116,18 @@ class ModalSummary {
       attr: { role: "status", "aria-live": "polite" },
     });
     footer.prepend(this.status);
-    this.gallery.addEventListener("load", this.refresh, true);
+    const doc = footer.ownerDocument;
+    this.prefix = doc.createTextNode("");
+    this.suffix = doc.createTextNode("");
+    this.status.append(this.prefix);
+    this.subtotal = this.status.createSpan({ cls: "attachment-download-stats-subtotal" });
+    const hintId = `attachment-download-stats-hint-${++nextHintId}`;
+    this.subtotalSize = this.subtotal.createSpan({ attr: { tabindex: "0", "aria-describedby": hintId } });
+    this.subtotalHint = this.subtotal.createSpan({
+      cls: "attachment-download-stats-hint",
+      attr: { id: hintId, role: "tooltip" },
+    });
+    this.status.append(this.suffix);
     this.observer = new MutationObserver(this.refresh);
     this.observer.observe(gallery, {
       attributes: true,
@@ -116,9 +146,25 @@ class ModalSummary {
     this.abort.abort();
     this.ownerWindow.clearTimeout(this.probeDelay);
     this.observer.disconnect();
-    this.gallery.removeEventListener("load", this.refresh, true);
     this.status.remove();
     this.footer.classList.remove(FOOTER_CLASS);
+  }
+
+  getProbeDiagnostics(): ProbeDiagnostics {
+    const rows = this.gallery.querySelectorAll(ROW);
+    const outcomes: Record<string, number> = {};
+    let known = 0;
+    let estimated = 0;
+    for (const row of rows) {
+      const source = row.querySelector(":scope > img[src]")?.getAttribute("src");
+      const hasSize = !!source && this.inlineSizes.has(source);
+      if (hasSize) known++;
+      const result = source ? this.probes.get(source) : undefined;
+      if (result?.kind === "estimated") estimated++;
+      const outcome = result ? describeProbe(result) : hasSize ? "not-needed" : "not-attempted";
+      outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+    }
+    return { rows: rows.length, known, estimated, outcomes };
   }
 
   private refresh = (): void => {
@@ -126,52 +172,69 @@ class ModalSummary {
     const rows = this.gallery.querySelectorAll(ROW);
     let selected = 0;
     let bytes = 0;
-    let hasUnknownSize = false;
+    let unknown = 0;
+    let estimated = false;
     for (const row of rows) {
       // is-selected mirrors the host's selection model, including tile clicks
       // and the native checkbox's click/change event ordering.
       if (!row.classList.contains("is-selected")) continue;
       selected++;
-      const image = row.querySelector<HTMLImageElement>(":scope > img[src]");
-      const size = image ? this.getSize(image) : undefined;
-      if (size === undefined) hasUnknownSize = true;
-      else bytes += size;
+      const source = row.querySelector(":scope > img[src]")?.getAttribute("src");
+      const size = source ? this.getSize(source) : undefined;
+      if (!size) unknown++;
+      else {
+        bytes += size.bytes;
+        estimated ||= size.estimated;
+      }
     }
-    const text = this.formatSummary(selected, rows.length, hasUnknownSize ? undefined : bytes);
-    if (this.status.textContent !== text) this.status.textContent = text;
+    const { prefix, suffix, subtotal } = this.formatSummary(selected, rows.length, bytes, unknown, estimated);
+    if (this.prefix.data !== prefix) this.prefix.data = prefix;
+    if (this.suffix.data !== suffix) this.suffix.data = suffix;
+    this.subtotal.hidden = !subtotal;
+    const size = subtotal?.size ?? "";
+    const hint = subtotal?.hint ?? "";
+    if (this.subtotalSize.textContent !== size) this.subtotalSize.textContent = size;
+    if (this.subtotalHint.textContent !== hint) this.subtotalHint.textContent = hint;
   };
 
-  private getSize(image: HTMLImageElement): number | undefined {
-    const source = image.getAttribute("src");
-    if (!source) return undefined;
-    const known = this.sizes.get(source);
-    if (known !== undefined) return known;
-
-    const size = source.startsWith("data:") ? inlineImageSize(source) : cachedImageSize(image);
-    if (size !== undefined) {
-      this.sizes.set(source, size);
-      return size;
+  private getSize(source: string): { bytes: number; estimated: boolean } | undefined {
+    if (source.startsWith("data:")) {
+      const bytes = this.inlineSizes.get(source) ?? inlineImageSize(source);
+      if (bytes === undefined) return undefined;
+      this.inlineSizes.set(source, bytes);
+      return { bytes, estimated: false };
     }
-    if (source.startsWith("http://") || source.startsWith("https://")) this.probe(source);
+    const result = this.probes.get(source);
+    if (result?.kind === "estimated") return { bytes: result.bytes, estimated: true };
+    if (/^https?:\/\//.test(source)) this.probe(source);
     return undefined;
   }
 
   private probe(source: string): void {
     if (!this.allowProbes || this.pending >= MAX_CONCURRENT_HEADS
-      || this.attempted.size >= MAX_HEAD_REQUESTS || this.attempted.has(source)
+      || this.probes.size >= MAX_HEAD_REQUESTS || this.probes.has(source)
       || !URL.canParse(source)) return;
-    this.attempted.add(source);
+    this.probes.set(source, { kind: "pending" });
     this.pending++;
     void headImageSize(new URL(source), this.abort.signal, this.ownerWindow)
-      .then((size) => {
-        if (size !== undefined && !this.sizes.has(source)) this.sizes.set(source, size);
-      })
-      .catch(() => {
-        // A malformed URL or unavailable metadata leaves the size unknown.
+      .catch((): HeadResult => ({ kind: "connection-error" }))
+      .then((result) => {
+        if (this.abort.signal.aborted) return;
+        this.probes.set(source, result);
       })
       .finally(() => {
         this.pending--;
         this.refresh();
       });
+  }
+}
+
+function describeProbe(result: HeadResult | { kind: "pending" }): string {
+  switch (result.kind) {
+    case "estimated": return "head-estimate";
+    case "not-attempted": return `not-attempted:${result.reason}`;
+    case "http-status": return `http-status:${result.status}`;
+    case "rejected-headers": return `rejected-headers:${result.reasons.join(",")}`;
+    default: return result.kind;
   }
 }

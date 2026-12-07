@@ -1,7 +1,7 @@
 {
   "id": "attachment-download-stats",
   "name": "Attachments Stats",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "1.16.1",
   "description": "Show the selected count and total size in the built-in attachment download dialog.",
   "author": "Moyf",
